@@ -1,5 +1,6 @@
 import axios, { AxiosInstance } from 'axios';
 import { Config, WikiJSResponse, PageInfo, CreatePageInput, UpdatePageInput, SearchResult, CreatePageResponse, UpdatePageResponse, DeletePageResponse } from '../types';
+import { string } from 'zod';
 
 export class WikiJSClient {
   private httpClient: AxiosInstance;
@@ -195,95 +196,51 @@ export class WikiJSClient {
   }
 
   async getPage(id?: number, path?: string, locale: string = 'en'): Promise<PageInfo | null> {
+    // 1. 简化的参数验证
     if (!id && !path) {
       throw new Error('Either id or path must be provided');
-    }else if(path && !locale){
-      throw new Error('If you get page by path, then you must provide locale!');
-    }else if (id && path){
-      throw new Error("Only one parameter allowed: either 'path' or 'id', not both!");
+    }
+    if (id && path) {
+      throw new Error("Only one parameter allowed: either 'path' or 'id', not both");
+    }
+    if (path && !locale) {
+      throw new Error('Locale is required when querying by path');
     }
 
-    let query: string = ''
-    let variables: {
-      id?: number
-      path?: string
-      locale?: string
-    } = {}
-    if(id && !path){
-    query = `
-      query($id: Int!) {
-        pages {
-          single(id: $id) {
-            id
-            path
-            title
-            description
-            isPublished
-            isPrivate
-            locale
-            editor
-            content
-            tags {
-              tag
-            }
-            createdAt
-            updatedAt
-          }
-        }
-      }
+    // 2. 提取公共字段
+    const pageFields = `
+      id path title description
+      isPublished isPrivate locale editor content
+      tags { tag }
+      createdAt updatedAt
     `;
-    variables = { id };
-    }else if(!id && path){
-      query = `
-      query($path: String!, $locale: String!) {
-        pages {
-          singleByPath(path: $path, locale: $locale) {
-            id
-            path
-            title
-            description
-            isPublished
-            isPrivate
-            locale
-            editor
-            content
-            tags {
-              tag
-            }
-            createdAt
-            updatedAt
-          }
-        }
-      }
-    `;
-    variables = { path, locale };
-    }else{
-      throw new Error("Only one parameter allowed: either 'path' or 'id', not both!");
-    }
 
-    
+    // 3. 根据参数构建查询
+    const queryByPath = Boolean(path);
+    const query = queryByPath
+      ? `query($path: String!, $locale: String!) {
+          pages { singleByPath(path: $path, locale: $locale) { ${pageFields} } }
+        }`
+      : `query($id: Int!) {
+          pages { single(id: $id) { ${pageFields} } }
+        }`;
+
+    const variables = queryByPath ? { path: path!, locale } : { id: id! };
+
+    // 4. 执行查询
     const response = await this.executeGraphQL<{ pages: { single?: any, singleByPath?: any } }>(query, variables);
-    
+
     if (response.errors) {
       throw new Error(`Failed to get page: ${response.errors.map(e => e.message).join(', ')}`);
     }
 
-    const page = response.data?.pages?.single ? response.data?.pages?.single : response.data?.pages?.singleByPath
+    // 5. 处理响应
+    const page = response.data?.pages?.single ?? response.data?.pages?.singleByPath;
     if (!page) return null;
 
     return {
-      id: page.id,
-      path: page.path,
-      title: page.title,
-      description: page.description,
-      isPublished: page.isPublished,
-      isPrivate: page.isPrivate,
-      locale: page.locale,
-      editor: page.editor,
-      content: page.content,
-      tags: page.tags?.map((t: any) => t.tag) || [],
-      createdAt: page.createdAt,
-      updatedAt: page.updatedAt,
+      ...page,
+      tags: page.tags?.map((t:{tag: string}) => t.tag) || [],
     };
   }
 
