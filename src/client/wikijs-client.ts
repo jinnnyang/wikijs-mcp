@@ -194,15 +194,26 @@ export class WikiJSClient {
     return response.data!.pages.update;
   }
 
-  async getPage(id?: number, path?: string): Promise<PageInfo | null> {
+  async getPage(id?: number, path?: string, locale: string = 'en'): Promise<PageInfo | null> {
     if (!id && !path) {
       throw new Error('Either id or path must be provided');
+    }else if(path && !locale){
+      throw new Error('If you get page by path, then you must provide locale!');
+    }else if (id && path){
+      throw new Error("Only one parameter allowed: either 'path' or 'id', not both!");
     }
 
-    const query = `
-      query($id: Int, $path: String) {
+    let query: string = ''
+    let variables: {
+      id?: number
+      path?: string
+      locale?: string
+    } = {}
+    if(id && !path){
+    query = `
+      query($id: Int!) {
         pages {
-          single(id: $id, path: $path) {
+          single(id: $id) {
             id
             path
             title
@@ -221,15 +232,43 @@ export class WikiJSClient {
         }
       }
     `;
+    variables = { id };
+    }else if(!id && path){
+      query = `
+      query($path: String!, $locale: String!) {
+        pages {
+          singleByPath(path: $path, locale: $locale) {
+            id
+            path
+            title
+            description
+            isPublished
+            isPrivate
+            locale
+            editor
+            content
+            tags {
+              tag
+            }
+            createdAt
+            updatedAt
+          }
+        }
+      }
+    `;
+    variables = { path, locale };
+    }else{
+      throw new Error("Only one parameter allowed: either 'path' or 'id', not both!");
+    }
 
-    const variables = { id, path };
-    const response = await this.executeGraphQL<{ pages: { single: any } }>(query, variables);
+    
+    const response = await this.executeGraphQL<{ pages: { single?: any, singleByPath?: any } }>(query, variables);
     
     if (response.errors) {
       throw new Error(`Failed to get page: ${response.errors.map(e => e.message).join(', ')}`);
     }
 
-    const page = response.data?.pages?.single;
+    const page = response.data?.pages?.single ? response.data?.pages?.single : response.data?.pages?.singleByPath
     if (!page) return null;
 
     return {
